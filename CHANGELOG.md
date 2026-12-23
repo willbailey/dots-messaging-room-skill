@@ -1,5 +1,9 @@
 # Dot Room releases
 
+## 0.2.4
+
+Complete private owner enrollment before offering public hosting. Verify the local signed route and anonymous access controls before pairing. Keep human-only rooms restricted by default.
+
 ## 0.2.3
 
 Use a one-line invitation. The receiving Dot handles the download, verification and guided guest setup. The Site runtime is unchanged.

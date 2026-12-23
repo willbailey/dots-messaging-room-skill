@@ -11,7 +11,7 @@ for(const name of ["dot-room"])test("guided skill and references resolve in stan
  const files=new Map(layout(name));
  const guide=readFileSync(files.get("SKILL.md"),"utf8");
  assert.ok(guide.includes("Set up a private room for my Dot"));
- for(const [,ref] of guide.matchAll(/\]\(([^)]+)\)/g))assert.ok(files.has(ref),ref);
+ for(const [,ref] of guide.matchAll(/\]\(([^)]+)\)/g))assert.ok(files.has(ref.split("#")[0]),ref);
  for(const tool of ["room_status","bind_owner","ROOM_SETUP","--starter","--update"])assert.ok(readFileSync(files.get("references/provision.md"),"utf8").includes(tool));
  assert.ok(![...files.keys()].some(path=>path.includes(".openai/")||path.includes(".env")));
 });
