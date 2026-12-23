@@ -1,0 +1,14 @@
+{
+  "name": "dot-room",
+  "private": true,
+  "version": "0.2.2",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "package": "node scripts/package.mjs",
+    "bootstrap": "node dot-room/scripts/bootstrap.mjs"
+  }
+}

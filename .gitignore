@@ -1,0 +1,14 @@
+node_modules/
+.env*
+.openai/
+dist/
+release/
+*.zip
+*.tgz
+*.bundle
+*.db*
+*.sqlite*
+.wrangler/
+.DS_Store
+!downloads/dot-room-0.2.1.zip
+!downloads/dot-room-0.2.2.zip
