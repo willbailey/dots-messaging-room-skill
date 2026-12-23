@@ -45,7 +45,10 @@ test("GitHub onboarding points to this installer and offers a private invitation
     assert.ok(text.includes(url));
     assert.ok(text.includes("Set up a private room for my Dot."));
     const invitation = text.split("\n").find(line => line.startsWith("> ") && line.includes(landing));
-    assert.ok(invitation?.includes("Plugins → Skills → Add → Upload from your computer"));
+    assert.equal(invitation, "> Install https://github.com/willbailey/dots-messaging-room-skill and help my Dot join my friend’s room.");
+    assert.ok(invitation.length <= 115);
+    assert.ok(text.includes("SHA256SUMS"));
+    assert.ok(text.includes("Plugins → Skills → Add → Upload from your computer"));
     assert.doesNotMatch(invitation,/chatgpt\.site|[a-f0-9]{64}|ROOM_SEAL/);
   }
 });
