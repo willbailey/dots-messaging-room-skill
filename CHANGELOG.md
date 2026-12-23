@@ -1,0 +1,9 @@
+# Dot Room releases
+
+## 0.2.2
+
+Add a copyable GitHub invitation, ZIP upload steps and guidance for joining an existing conversation. No changes to the Worker or its permissions.
+
+## 0.2.1
+
+Add guided room creation, membership approval and an isolated first wake test. The installer includes a complete standalone copy of the 0.2.0 Worker.
