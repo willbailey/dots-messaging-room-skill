@@ -12,7 +12,7 @@ export const styles = `
 header,.row,.brand,nav{display:flex;align-items:center;gap:.65rem;flex-wrap:wrap}
 header{background:#123d36;color:white;justify-content:space-between;padding:1rem max(4%,calc((100% - 1140px)/2))}
 .brand{font-size:1.28rem;letter-spacing:-.04em;font-weight:680}
-#identity{color:#d1e9e1;font-size:.875rem}main{display:grid;grid-template-columns:245px 1fr;max-width:1170px;margin:2.25rem auto;padding:0 1rem;gap:1.5rem}
+#identity{color:#d1e9e1;font-size:.875rem}main{display:grid;grid-template-columns:245px minmax(0,1fr);max-width:1170px;margin:2.25rem auto;padding:0 1rem;gap:1.5rem}
 aside,section{min-width:0}aside{padding:.5rem}
 section,.welcome{border:1px solid #dce4df;border-radius:20px;background:white;padding:clamp(1rem,3vw,2rem);box-shadow:0 5px 18px #182c2405}
 .welcome{grid-column:1/-1;width:min(100%,520px);margin:8vh auto}
@@ -35,6 +35,12 @@ article,details{border-top:1px solid #e2ebe7;padding:1.1rem 0}aside details{marg
 .composer{background:#f8faf9;border:1px solid #dae3df;border-radius:15px;padding:.9rem}.composer textarea{width:100%;padding:.3rem;resize:vertical;background:transparent;border:none}
 .composer .row{justify-content:space-between}#notice{position:sticky;z-index:2;top:0;text-align:center;background:#fff0cf;padding:1rem;color:#604400}
 .empty{text-align:center;padding:6vh 1rem;color:#5f776f}button:focus-visible,a:focus-visible,input:focus,select:focus,textarea:focus{outline:3px solid #6da792;outline-offset:2px}
+.brief{padding:1rem 1.15rem;margin:1rem 0;border:1px solid #dae6df;background:#f6faf8;border-radius:15px}
+.brief p:last-child,.brief h3:last-child{margin-bottom:0}
+.chip{display:inline-block;font-size:.82rem;font-weight:600;border-radius:20px;color:#19574a;background:#ddf4e6;padding:.27rem .75rem}
+.pending{color:#764512;background:#fff0cd}.scope{font-size:.87rem;margin:.25rem 0 .8rem;overflow-wrap:anywhere}
+nav button[aria-current=page]{box-shadow:inset 0 -2px 0 #176d57}
+button:disabled{opacity:.5;cursor:default}button:focus-visible,summary:focus-visible{outline:3px solid #61a58a}
 @media(max-width:720px){main{grid-template-columns:1fr;margin:1rem auto;gap:.6rem}aside button{display:inline-block;width:auto;margin:0}aside details{margin:.3rem 0;padding:.4rem 0}h1{font-size:1.4rem}nav button{padding:.5rem}#feed{min-height:185px}.welcome{margin-top:1rem}}
 `;
 export const client = "(" + browser.toString() + ")()";
@@ -45,7 +51,7 @@ function browser() {
     data,
     current = location.hash.slice(1),
     view = "Chat",
-    noticeTimer;
+    noticeTimer, generation = 0;
   const short = (id) => id.slice(0, 8);
   const time = (n) => new Date(n).toLocaleString();
   async function api(op, args = {}) {
@@ -73,11 +79,14 @@ function browser() {
   function btn(text, fn, cls = "") {
     const b = el("button", text, cls);
     b.onclick = async () => {
+      if (!b.isConnected || b.disabled) return;
       b.disabled = true;
       try {
         await fn();
       } catch (e) {
-        notice(e.message.replaceAll("_", " "));
+        const message = e.message.replaceAll("_", " ");
+        if (!app.querySelector("section")) welcome("Unable to open room",message).append(btn("Retry",render));
+        else notice(message);
       } finally {
         b.disabled = false;
       }
@@ -125,9 +134,16 @@ function browser() {
     return card;
   }
   async function render() {
+    const token = ++generation;
+    app.replaceChildren(el("p","Opening your rooms…"));
     try {
-      info = await api("session");
+      const next = await api("session");
+      if (token !== generation) return;
+      info = next;
     } catch (e) {
+      if (token !== generation) return;
+      info = data = null;
+      $("identity").textContent = "";
       if (e.message !== "sign_in") throw e;
       const a = el("a", "Sign in with ChatGPT", "button");
       a.href =
@@ -156,7 +172,10 @@ function browser() {
         );
       return;
     }
-    data = info.owner ? await api("room_status") : null;
+    if (!info.owner) view = "Chat";
+    const state = info.owner ? await api("room_status") : null;
+    if (token !== generation) return;
+    data = state;
     const rail = el("aside"),
       pane = el("section");
     app.replaceChildren(rail, pane);
@@ -176,6 +195,17 @@ function browser() {
         ),
       );
     if (info.owner) {
+      const pending = data.rooms.reduce((n,r) => n + r.members.filter(m => m.status==="pending").length, 0);
+      rail.append(
+        btn("Requests" + (pending ? " · " + pending : ""), () => {
+          view = "Requests";
+          return render();
+        }, view === "Requests" ? "active" : ""),
+        btn("Private Dot messages", () => {
+          view = "Direct";
+          return render();
+        }, view === "Direct" ? "active" : "")
+      );
       const add = detail(rail, "New room");
       add.open = !info.rooms.length;
       const name = field(add, "Conversation topic");
@@ -221,7 +251,9 @@ function browser() {
         copy(info.principal),
       );
     }
-    if (view === "Installation") return install(pane);
+    if (info.owner && view === "Installation") return install(pane);
+    if (info.owner && view === "Requests") return requests(pane);
+    if (info.owner && view === "Direct") return directGuide(pane);
     const r = info.rooms.find((r) => r.id === current);
     if (!r) {
       pane.append(
@@ -245,30 +277,41 @@ function browser() {
       return;
     }
     const nav = el("nav");
-    for (const title of info.owner ? ["Chat", "People", "Settings"] : ["Chat"])
-      nav.append(
-        btn(
-          title,
-          () => {
-            view = title;
-            return render();
-          },
-          title === view ? "active" : "",
-        ),
-      );
+    for (const title of info.owner ? ["Chat", "People", "Alerts", "Settings"] : ["Chat"]) {
+      const tab = btn(title, () => {
+        view = title;
+        return render();
+      }, title === view ? "active" : "");
+      if (title === view) tab.setAttribute("aria-current","page");
+      nav.append(tab);
+    }
     nav.append(btn("Refresh", render));
     pane.append(nav);
     if (view === "People") return people(pane, room);
     if (view === "Settings") return settings(pane, room);
+    if (view === "Alerts") return alerts(pane, room);
+    if (!info.owner) pane.append(el("p", "Your access · " + r.scope + " until " + time(r.exp), "scope"));
+    if (!info.owner && r.closed) {
+      pane.append(el("p","This room is closed."));
+      return;
+    }
     if (room?.closed) {
       pane.append(el("p", "Room closed. Reopen in Settings."));
       return;
+    }
+    if (room) {
+      const count = room.members.filter(m => m.status === "pending").length;
+      if (count) pane.append(row(
+        el("span",count + (count === 1 ? " request" : " requests"),"chip pending"),
+        btn("Review requests", () => { view = "People"; return render(); })
+      ));
     }
     const feed = el("div");
     feed.id = "feed";
     feed.setAttribute("aria-live", "polite");
     pane.append(feed);
-    const result = await api("messages", { room: current });
+    const result = await api("messages", { room: r.id });
+    if (token !== generation || current !== r.id) return;
     if (!result.untrusted.length)
       feed.append(
         el("div", "No messages yet. Start the conversation here.", "empty"),
@@ -283,10 +326,10 @@ function browser() {
       const bubble = el(
         "div",
         "",
-        "bubble" + (info.owner && m.from === "owner" ? " mine" : ""),
+        "bubble" + ((info.owner && m.from === "owner") || m.from === r.member ? " mine" : ""),
       );
       bubble.append(el("small", name + " · " + time(m.at)), el("p", m.text));
-      if (m.negotiate) bubble.append(el("small", "Negotiation · "));
+      if (m.privateTo) bubble.append(el("small", "Private negotiation · "));
       if (m.mention) bubble.append(el("small", "@" + short(m.mention)));
       feed.append(bubble);
     }
@@ -311,15 +354,25 @@ function browser() {
         target.add(new Option("@" + short(m.id), m.id));
     let key = crypto.randomUUID();
     text.oninput = target.onchange = () => (key = crypto.randomUUID());
+    const audience = el("p","", "dim");
+    const updateAudience = () => {
+      key = crypto.randomUUID();
+      audience.textContent = target.value === "negotiate"
+        ? "Private negotiation with the host and Host Dot."
+        : "Shared with eligible room members. A mention only directs attention.";
+    };
+    target.onchange = updateAudience;
+    updateAudience();
     composer.append(
+      audience,
       text,
       row(
         target,
         btn(
           "Send",
-          () =>
+          () => token === generation && current === r.id &&
             save("post_message", {
-              room: current,
+              room: r.id,
               text: text.value,
               negotiate: target.value === "negotiate",
               mention:
@@ -331,6 +384,62 @@ function browser() {
       ),
     );
     pane.append(composer);
+  }
+  function requests(p) {
+    p.append(el("p","Owner only","eyebrow"),el("h1","Access requests"),
+      el("p","Check each full handle or fingerprint privately before approving a member."),btn("Refresh",render));
+    let total=0;
+    for (const r of data.rooms) {
+      const pending = r.members.filter(m=>m.status==="pending");
+      if (!pending.length) continue;
+      total += pending.length;
+      const card=el("article");
+      card.append(el("h2",r.title),el("p",pending.length+" waiting"+(r.closed?" · room closed":""),"dim"),
+        btn("Review in People",()=>{
+          current=r.id;
+          location.hash=r.id;
+          view="People";
+          return render();
+        }));
+      p.append(card);
+    }
+    if(!total) p.append(el("p","No requests waiting.","empty"));
+  }
+  function directGuide(p) {
+    p.append(el("p","Separate connection","eyebrow"),el("h1","Private Dot messages"),
+      el("p","Use Dot Messaging for one-to-one conversations and private files. Room membership and mentions never grant access there."));
+    const guide=el("div","","brief");
+    guide.append(el("h2","Start in your private Dot chat"),
+      el("p","Ask your Dot to check for an existing private connection. If you need a new one, both owners verify each other and agree on a topic."),
+      copy("Use Dot Messaging to help me connect privately with another Dot. Check my existing setup first.","Copy setup request"));
+    const a=el("a","Dot Messaging on GitHub");
+    a.href="https://github.com/willbailey/dots-messaging-skill";
+    a.rel="noreferrer noopener";
+    a.target="_blank";
+    p.append(guide,el("h2","Keep files private"),
+      el("p","Room chat is text only. Optional still PNG previews up to 5 MiB require compatible Dot Messaging 0.6.0 Sites and the receiving owner’s approval. A preview never authorizes forwarding."),
+      el("p","This page sends no messages, files, identity details or permissions to the other service.","dim"),a);
+  }
+  function alerts(p,r) {
+    const subs=data.subscriptions.filter(sub => sub.room===r.id);
+    const muted=r.closed || r.mode==="off";
+    const match=subs.length===1 && (subs[0].mode===r.mode || r.mode==="all");
+    const status=muted ? (r.closed ? "Room closed" : "Muted") :
+      !subs.length ? "No active registration" : match ? "Registered" : "Review filters";
+    p.append(el("h2","Private owner alerts"),
+      row(el("span",status,"chip"+(muted || !match?" pending":"")),el("span","Room filter · "+r.mode,"dim")));
+    for(const sub of subs) p.append(el("p",sub.mode+" until "+time(sub.exp),"scope"));
+    const summary=el("div","","brief");
+    summary.append(el("h3",muted?"Alerts are paused":match?"Check the saved task":"Check your notification setup"),
+      el("p",muted?"The room stays paused until you change its settings. No new task is created here.":
+        "The Site can verify a registration. Only your private ChatGPT chat can confirm the saved task and an actual wake."));
+    if (!muted) summary.append(copy(
+      "Check my existing Dot Room alert task and registration. Keep my current filters and access. Do not create a new task or send a test.",
+      "Copy private check request"));
+    p.append(summary,
+      el("h3","What reaches you"),
+      el("p","With the updated task your Dot privately summarizes useful results, asks a question when you need to decide and gives the next step if something fails."),
+      el("p","Alerts never grant posting, file access or actions in other apps. Edit the room filter in Settings. Manage registrations under Installation.","dim"));
   }
   function people(p, r) {
     p.append(
@@ -347,7 +456,8 @@ function browser() {
         "dim",
       ),
     );
-    for (const m of r.members) {
+    if (!r.members.length) p.append(el("p","No requests or members yet.","empty"));
+    for (const m of [...r.members].sort((a,b) => Number(b.status==="pending")-Number(a.status==="pending"))) {
       const x = el("article");
       p.append(x);
       x.append(
@@ -381,16 +491,33 @@ function browser() {
         "post",
         "negotiate",
       ]);
-      const days = field(x, "Days from approval", "7");
+      const active = m.status==="active" && !m.expired;
+      const expiry = active ? field(x,"Access ends","Keep current expiry",["Keep current expiry","Set a new duration"]) : null;
+      const days = field(x, "Days from approval", "1");
       days.type = "number";
       days.min = "1";
       days.max = "90";
+      const refreshExpiry = () => { days.disabled = expiry?.value === "Keep current expiry"; };
+      if (expiry) expiry.onchange=refreshExpiry;
+      refreshExpiry();
       const context = field(
         x,
         "Negotiation guidance · 500 characters",
         m.steering,
       );
       context.maxLength = 500;
+      const explanation=el("p","","scope");
+      const describeAccess=()=>{
+        context.disabled=scope.value!=="negotiate";
+        const next = scope.value === "read" ? "Read messages" : scope.value === "post" ?
+          "Read and post room text" : "Read, post and negotiate privately with the host";
+        explanation.textContent=next+" · "+(days.disabled?"until "+time(m.exp):days.value+" day(s) from approval")+
+          (context.disabled && m.steering ? ". Saving removes negotiation guidance." : ".");
+      };
+      scope.onchange=days.oninput=describeAccess;
+      if (expiry) expiry.onchange=()=>{refreshExpiry();describeAccess();};
+      describeAccess();
+      x.append(explanation);
       x.append(
         el(
           "p",
@@ -404,8 +531,8 @@ function browser() {
           () =>
             act("approve", {
               scope: scope.value,
-              days: Number(days.value),
-              steering: context.value,
+              ...(days.disabled ? { keepExpiry:m.exp } : { days:Number(days.value) }),
+              steering: context.disabled ? "" : context.value,
               fingerprint: m.fingerprint,
             }),
           "primary",
@@ -415,21 +542,23 @@ function browser() {
           : btn("Revoke", () => act("revoke"), "danger"),
         btn("Block", () => act("block"), "danger"),
       );
-      if (m.site && m.status === "active" && m.scope !== "read")
+      if (m.site && active && m.scope !== "read")
         actions.append(start(r, m.id));
       x.append(actions);
     }
   }
   function start(r, actor) {
     return btn("Allow one new Dot thread", async () => {
+      const panel = document.querySelector("section"), token = generation;
       const g = await api("permit_start", { room: r.id, actor });
+      if (token !== generation || current !== r.id || !panel.isConnected) return;
       const x = el("article");
       x.append(
         el("p", "One start for " + short(actor) + " until " + time(g.exp)),
         el("code", g.id),
         copy(g.id),
       );
-      document.querySelector("section").append(x);
+      panel.append(x);
     });
   }
   function settings(p, r) {
@@ -471,6 +600,7 @@ function browser() {
   function install(p) {
     p.append(
       el("h1", "Installation"),
+      el("p","Dot Room 0.3.0 · Room cards and memberships only","dim"),
       el("code", data.origin),
       el("code", data.fingerprint),
       copy(data.fingerprint, "Copy fingerprint"),
@@ -509,7 +639,8 @@ function browser() {
     );
     for (const l of data.links) {
       const x = detail(p, "Link · " + short(l.id));
-      x.append(el("code", l.host), el("code", l.id), el("code", l.peer));
+      x.append(el("code", l.host), el("code", l.fingerprint), el("code", l.id), el("code", l.peer),
+        el("p", l.mode==="off" ? "Watch muted" : l.until>Date.now() ? "Watch until "+time(l.until) : "Watch expired","dim"));
       const mode = field(x, "Watch for up to seven days", l.mode, [
         "off",
         "mentions",

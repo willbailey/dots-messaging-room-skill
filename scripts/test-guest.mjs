@@ -10,7 +10,7 @@ assert.equal(process.argv.length, 3, "Usage: node scripts/test-guest.mjs EXTRACT
 const skill = resolve(process.argv[2]);
 const read = (dir, file) => readFileSync(join(dir, file), "utf8");
 const load = (dir, file) => import(pathToFileURL(join(dir, file)).href);
-const name = JSON.parse(readFileSync(new URL("../package.json", import.meta.url))).name;
+const {name,version} = JSON.parse(readFileSync(new URL("../package.json", import.meta.url)));
 assert.ok(read(skill, "SKILL.md").split(/\r?\n/).includes("name: " + name));
 const project = "appgprj_guestrehearsal01";
 const root = realpathSync(mkdtempSync(join(tmpdir(), "guest-build-")));
@@ -62,10 +62,14 @@ async function rehearse(dest) {
     assert.equal(status.origin, origin);
     assert.equal(status.fingerprint, fingerprint);
     await checkPublic(origin, send);
-    if (name === "dot-messaging") {
-      const { card, parseCard } = await load(skill, "scripts/pair.mjs");
-      assert.deepEqual(parseCard(card(status)), { origin, fingerprint });
-    }
+    const rpc=async method=>(await (await send(origin+"/mcp",{
+      method:"POST",headers:{"content-type":"application/json"},
+      body:JSON.stringify({method,id:1,jsonrpc:"2.0"})
+    })).json()).result;
+    assert.deepEqual((await rpc("initialize")).serverInfo,{name,version});
+    const tools=(await rpc("tools/list")).tools;
+    assert.equal(tools.find(x=>x.name==="messages").inputSchema.properties.eventId.type,"string");
+    assert.ok(!tools.some(t=>/attachment|receive_image|direct|channel_message/.test(t.name)));
   } finally {
     env.DB.sql.close();
   }

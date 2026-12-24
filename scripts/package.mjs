@@ -13,11 +13,11 @@ assert.match(version, /^\d+\.\d+\.\d+$/);
 const out = name + "-" + version + ".zip";
 const tracked = new Set(git("ls-files").split("\n"));
 for (const p of tracked) {
-  if (p === "downloads/" + out || p === "downloads/" + name + "-guide-" + version + ".zip" || ["0.2.1", "0.2.2", "0.2.3", "0.2.4", "0.2.5"].some(v => p === "downloads/" + name + "-" + v + ".zip") || p === "downloads/" + name + "-guide-0.2.5.zip") continue;
+  if (p === "downloads/" + out || p === "downloads/" + name + "-guide-" + version + ".zip" || ["0.2.1", "0.2.2", "0.2.3", "0.2.4", "0.2.5", "0.2.6"].some(v => p === "downloads/" + name + "-" + v + ".zip") || ["0.2.5","0.2.6"].some(v => p === "downloads/" + name + "-guide-"+v+".zip")) continue;
   assert.ok(!/(^|\/)(?:\.env.*|\.openai|dist|\.wrangler|node_modules|.*\.(?:db|key|pem|bundle|zip))(?:\/|$)/.test(p), p);
 }
 const files = new Map(layout(name));
-for (const path of ["SKILL.md","references/provision.md","references/setup.md","references/share.md","references/protocol.md",
+for (const path of ["SKILL.md","references/provision.md","references/setup.md","references/share.md","references/protocol.md","references/compatibility.md",
   "scripts/bootstrap.mjs","scripts/check-public.mjs","scripts/wake.mjs","assets/site/src/worker.mjs","assets/site/drizzle/0000_room.sql"]) {
   assert.ok(files.has(path), path);
 }
@@ -25,7 +25,7 @@ for (const path of files.values()) assert.ok(tracked.has(path), path);
 mkdirSync("release", { recursive: true });
 git("archive","--format=zip","--output=release/"+out,"HEAD",name);
 const source = name + "-source-" + version + ".zip";
-git("archive","--format=zip","--prefix="+name+"/","--output=release/"+source,"HEAD","--",".",":(exclude)downloads/**");
+git("archive","--format=zip","--prefix="+name+"/","--output=release/"+source,"HEAD","--","package.json","README.md","CHANGELOG.md","scripts","test",name,"downloads");
 const guide = name + "-guide-" + version + ".zip";
 execFileSync("python3", ["scripts/package-guide.py"]);
 const hashes = [out,source,guide].map(f => createHash("sha256").update(readFileSync("release/"+f)).digest("hex")+"  "+f).join("\n")+"\n";

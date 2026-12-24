@@ -170,3 +170,98 @@ test("reciprocal Dot verification still requires a separate host approval and a 
  await assert.rejects(b.tool("messages",events[0].data));
  assert.equal(events.length,2);
 });
+
+const eventArgs=e=>({...e.data,eventId:e.eventId});
+test("only the authenticated owner can resolve a live event and a matching current member",async t=>{
+ const w=await demo(t),{a}=w;
+ const {room}=await a.tool("create_room",{title:"Book club"});
+ const user="reader", {member}=await a.api(user,"join",{room});
+ const grant={room,member,decision:"approve",scope:"negotiate",days:1,steering:"Tuesday only"};
+ await a.tool("authorize",grant);
+ const exp=(await a.status()).rooms[0].members[0].exp;
+ w.time=exp-1000;
+ await a.subscribe(room);
+ const {id}=await a.api(user,"post_message",{room,clientId:uuid(),text:"Tuesday or Thursday?",mention:"host",negotiate:true});
+ const args=eventArgs(w.events[0]);
+ assert.equal(args.message,id);
+ a.restart();
+ const read=await a.tool("messages",args);
+ assert.equal(read.context.contextOnly,grant.steering);
+ assert.equal(read.untrusted[0].id,id);
+ for(const field of ["message","room","eventId"]) await assert.rejects(a.tool("messages",{...args,[field]:uuid()}));
+ await a.api(user,"messages",args,403);
+ await a.api(a.owner,"messages",args,403);
+ await assert.rejects(a.tool("messages",args,user));
+ w.time+=1001;
+ await assert.rejects(a.tool("messages",args));
+ assert.equal((await a.api(user,"session")).rooms[0].state,"expired");
+ await a.tool("authorize",{...grant,steering:"New choice"});
+ await assert.rejects(a.tool("messages",args));
+ assert.equal((await a.tool("messages",{room,message:id})).context,null);
+ assert.equal(w.events.length,1);
+});
+
+test("a scoped edit preserves the exact deadline, refuses stale or expired edits and never implicitly widens access",async t=>{
+ const w=await demo(t), {a}=w;
+ const {room}=await a.tool("create_room",{title:"Review"});
+ const {member}=await a.api("human","join",{room});
+ const grant={room,member,decision:"approve",scope:"post"};
+ await assert.rejects(a.tool("authorize",{...grant,keepExpiry:w.time+10000}));
+ await a.tool("authorize",{...grant,days:4});
+ const keepExpiry=(await a.status()).rooms[0].members[0].exp;
+ w.time+=3600000;
+ await a.api(a.owner,"authorize",{...grant,scope:"read",keepExpiry});
+ const state=(await a.api("human","session")).rooms[0];
+ assert.equal(state.exp,keepExpiry);assert.equal(state.scope,"read");assert.equal(state.member,member);
+ await a.api("human","post_message",{room,clientId:uuid(),text:"No"},403);
+ for (const change of [{keepExpiry,days:5},{keepExpiry:keepExpiry+1},{keepExpiry:keepExpiry-1}])
+   await assert.rejects(a.tool("authorize",{...grant,...change}));
+ w.time=keepExpiry;
+ await assert.rejects(a.tool("authorize",{...grant,keepExpiry}));
+});
+
+test("guest alert requires the exact signed message, live watch and subscription on every read",async t=>{
+ const w=await demo(t),{a,b}=w;
+ const {room}=await a.tool("create_room",{title:"Review"});
+ await a.tool("allow_site",{site:b.origin,allow:true});
+ await b.tool("allow_site",{site:a.origin,allow:true});
+ const {link,peer}=await b.tool("request_membership",{room,site:a.origin,fingerprint:a.fingerprint});
+ await a.tool("authorize",{room,member:peer,fingerprint:b.fingerprint,decision:"approve",scope:"post",days:1});
+ await b.tool("watch",{room:link,mode:"mentions"});
+ await b.subscribe(link);
+ const send=async()=>{
+   await a.api(a.owner,"post_message",{room,clientId:uuid(),text:"We picked Thursday",mention:peer});
+   return eventArgs(w.events.at(-1));
+ };
+ let args=await send();
+ assert.equal((await b.tool("messages",args)).untrustedPeerData.untrusted[0].text,"We picked Thursday");
+ assert.equal(JSON.parse(w.packets.filter(x=>JSON.parse(x.body).kind==="read").at(-1).body).data.wakeMode,"mentions");
+ await assert.rejects(b.tool("messages",{...args,message:uuid()}));
+ w.time+=120001;
+ await assert.rejects(b.tool("messages",args));
+ args=await send();
+ await b.tool("watch",{room:link,mode:"off"});
+ await assert.rejects(b.tool("messages",args));
+ await b.tool("watch",{room:link,mode:"mentions"});
+ await b.subscribe(link);
+ await assert.rejects(b.tool("messages",args));
+ args=await send();
+ await a.tool("authorize",{room,member:peer,decision:"revoke"});
+ await assert.rejects(b.tool("messages",args));
+});
+
+test("owner browser and MCP cannot import direct credentials or auto-receive files",async t=>{
+ const {a,b}=await demo(t);
+ const {room}=await a.tool("create_room",{title:"Group"});
+ const spec=(await a.rpc("tools/list")).result.tools;
+ assert.equal((await a.rpc("initialize")).result.serverInfo.version,"0.3.0");
+ assert.equal(spec.find(t=>t.name==="messages").inputSchema.properties.eventId.type,"string");
+ for (const op of ["create_direct","authorize_link","request_direct","receive_image","claim_offer","set_image_receipt","channel_message"]){
+   assert.ok(!spec.some(x=>x.name===op));
+   await assert.rejects(a.tool(op,{room}));
+ }
+ for(const op of ["create_direct","authorize_link","request_direct"])
+   await a.api(a.owner,op,{room,site:b.origin,fingerprint:b.fingerprint,title:"Other"},403);
+ await a.api(a.owner,"post_message",{room,text:"No import",clientId:uuid(),attachment:uuid()},400);
+ assert.equal((await a.tool("messages",{room})).untrusted.length,0);
+});

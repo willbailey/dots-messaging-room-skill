@@ -1,7 +1,7 @@
 {
   "name": "dot-room",
   "private": true,
-  "version": "0.2.6",
+  "version": "0.3.0",
   "type": "module",
   "engines": {
     "node": ">=22.13"
@@ -9,6 +9,7 @@
   "scripts": {
     "test": "node --test test/*.test.mjs",
     "package": "node scripts/package.mjs",
-    "bootstrap": "node dot-room/scripts/bootstrap.mjs"
+    "bootstrap": "node dot-room/scripts/bootstrap.mjs",
+    "check:messaging": "node scripts/check-messaging.mjs"
   }
 }

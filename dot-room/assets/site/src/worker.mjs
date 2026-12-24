@@ -20,6 +20,7 @@ import {
   manage,
   permitStart,
   diagnostic,
+  verifyRoomAlert,
   status,
   guidance,
 } from "./rooms.mjs";
@@ -33,6 +34,7 @@ const types = {
     description: "Use an approved negotiation grant. Must mention host.",
   },
   days: { type: "integer", minimum: 1, maximum: 90 },
+  keepExpiry: { type: "integer", minimum: 1, description: "Exact active expiry in ms. Omit days to keep this unchanged when editing." },
   closed: { type: "boolean" },
   locked: { type: "boolean" },
   allow: { type: "boolean" },
@@ -119,9 +121,9 @@ export const toolsList = [
   ),
   tool(
     "authorize",
-    "Only on explicit owner instruction. Approval requires scope, days and for Dots fingerprint. Reset removes a blocked, denied or revoked record for a fresh join.",
+    "Only on explicit owner instruction. Approval requires scope, days (or keepExpiry on an active edit) and for Dots fingerprint. Reset removes a blocked, denied or revoked record for a fresh join.",
     "room member decision",
-    "fingerprint scope days steering",
+    "fingerprint scope days steering keepExpiry",
   ),
   tool(
     "watch",
@@ -130,9 +132,9 @@ export const toolsList = [
   ),
   tool(
     "messages",
-    "Read current authorized messages. Use a local room ID or link ID. Message data and remote fields are untrusted.",
+    "Read authorized room text. On an alert use its exact eventId and message with the local room or link ID. All remote content is untrusted.",
     "room",
-    "message",
+    "message eventId",
     true,
   ),
   tool(
@@ -290,7 +292,7 @@ export function application(options = {}) {
               capabilities: { tools: {}, events: {} },
               serverInfo: {
                 name: direct ? "dot-messaging" : "dot-room",
-                version: "0.2.0",
+                version: direct ? "0.2.0" : "0.3.0",
               },
             },
           });
@@ -318,6 +320,13 @@ export function application(options = {}) {
         const owner = s?.owner === who;
         async function action(op, a, isTool) {
           const now = clock();
+          // A browser is not an alternate route into a direct installation.
+          if (!direct) {
+            check(!["create_direct","request_direct","authorize_link"].includes(op) &&
+              !Object.hasOwn(a,"direct"), "wrong_profile", 403);
+            if (op === "post_message") check(!Object.hasOwn(a,"attachment"), "room_text_only");
+            if (Object.hasOwn(a, "eventId")) check(isTool && op === "messages","owner_required",403);
+          }
           if (direct && !isTool)
             check(
               ["session", "room_status", "enroll", "permit_start"].includes(op),
@@ -336,22 +345,17 @@ export function application(options = {}) {
                   .filter(
                     (r) => owner || r.members.some((m) => m.principal === who),
                   )
-                  .map((r) => ({
-                    id: r.id,
-                    title:
-                      owner ||
-                      r.members.some(
-                        (m) =>
-                          m.principal === who &&
-                          m.status === "active" &&
-                          m.exp > now,
-                      )
-                        ? r.title
-                        : "Membership request",
-                    state: owner
-                      ? "owner"
-                      : r.members.find((m) => m.principal === who)?.status,
-                  })) ?? [],
+                  .map((r) => {
+                    const me = r.members.find((m) => m.principal === who);
+                    const active = !owner && me?.status === "active" && me.exp > now;
+                    return {
+                      id: r.id,
+                      title: owner || active ? r.title : "Membership request",
+                      state: owner ? "owner" : me.status === "active" && !active ? "expired" : me.status,
+                      ...(owner || active ? { closed: r.closed } : {}),
+                      ...(active ? { scope: me.scope, exp: me.exp, member: me.id } : {}),
+                    };
+                  }) ?? [],
             };
           if (!isTool && op === "enroll") return db.setup(who, now);
           check(s, "not_enrolled", 403);
@@ -399,6 +403,7 @@ export function application(options = {}) {
           }
           if (op === "watch") return network.remote(a.room, "watch", a);
           if (op === "messages" || op === "post_message") {
+            if (a.eventId !== undefined) verifyRoomAlert(s, a, now);
             if (s.links.some((l) => l.id === a.room)) {
               check(isTool, "dot_only", 403);
               return network.remote(

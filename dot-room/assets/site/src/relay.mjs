@@ -2,6 +2,7 @@ import {
   origin,
   check,
   identifier,
+  bounded,
   Fault,
   rate,
   sign,
@@ -21,6 +22,7 @@ import {
   watchMode,
   visible,
   enqueueLocal,
+  verifyRoomAlert,
   linkGrant,
   retention,
 } from "./rooms.mjs";
@@ -283,7 +285,13 @@ export function relay({ db, home, clock, send }) {
           };
         }
         check(p.kind === "read", "bad_action");
+        if (d.wakeMode !== undefined) {
+          const msg = r.messages.find(x => x.id === identifier(d.message));
+          check(!r.direct && ["mentions","all"].includes(d.wakeMode) &&
+            eligible(r,msg,m.id,d.wakeMode,clock()), "ineligible", 403);
+        }
         return {
+          ...(d.wakeMode !== undefined ? { wakeChecked:true } : {}),
           scope: m.scope,
           expires: m.exp,
           untrusted: visible(r, m, d, clock()),
@@ -311,6 +319,8 @@ export function relay({ db, home, clock, send }) {
     }
     if (kind === "watch") data.mode = watchMode(a.mode);
     if (kind === "read" || kind === "check") data.message = a.message;
+    if (kind === "read" && a.eventId !== undefined)
+      data.wakeMode = verifyRoomAlert(s,a,clock());
     if (kind === "post")
       Object.assign(data, {
         text: a.text,
@@ -337,6 +347,29 @@ export function relay({ db, home, clock, send }) {
           403,
         );
       const d = response.data;
+      if (data.wakeMode !== undefined) {
+        const mode = verifyRoomAlert(st,a,clock());
+        const msg = Array.isArray(d.untrusted) && d.untrusted.length === 1 && d.untrusted[0];
+        check(mode === data.wakeMode && d.wakeChecked === true &&
+          ["read","post","negotiate"].includes(d.scope) && Number.isSafeInteger(d.expires) && d.expires > clock() &&
+          msg && msg.id === a.message && !msg.synthetic && !msg.negotiate && msg.from !== link.peer &&
+          !Object.hasOwn(msg,"attachment") && !Object.hasOwn(msg,"channel") &&
+          (!msg.privateTo || msg.privateTo === link.peer) &&
+          (mode !== "mentions" || msg.mention === link.peer) &&
+          Number.isSafeInteger(msg.at) && msg.at > clock()-120000 && msg.at <= clock()+5000,
+          "ineligible",403);
+        check(msg.from === "host" || msg.from === "owner" || identifier(msg.from),"wrong_sender",403);
+        if(msg.mention && msg.mention!=="host") identifier(msg.mention);
+        // A signed host controls its own claims, never the local model's context.
+        // Project fields rather than returning arbitrary response extensions.
+        return { host:l.host, untrustedPeerData:{
+          scope:d.scope,expires:d.expires,untrusted:[{
+            id:msg.id,from:msg.from,text:bounded(msg.text,1000),at:msg.at,
+            mention:msg.mention ?? null, terminal:msg.terminal !== false,
+            reply:msg.reply == null ? null : identifier(msg.reply),
+          }]
+        }};
+      }
       if (kind === "watch") {
         check(d.mode === a.mode && Number.isSafeInteger(d.until));
         link.mode = a.mode;

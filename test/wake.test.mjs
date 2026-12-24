@@ -69,3 +69,30 @@ test("a single approved subscription and task must agree, no extra wake on resum
   host.closed=true;
   assert.equal(next().action,"stop");
 });
+
+test("actual read-only host and guest prompts privately ask, summarize and resume within granted scope",()=>{
+ for(const guest of [false,true]) for(const keepInformed of [false,true]){
+  const {next,link,host,plan,status}=fixture(guest);
+  Object.assign(link,{mode:"mentions",until:now+20000});
+  const {args}=next({keepInformed});
+  const p=args.prompt;
+  assert.equal(args.run_in_current_thread,false);
+  assert.equal(p.includes(peerFingerprint),guest);
+  assert.equal(p.includes(peerSite),guest);
+  assert.equal(p.includes("owner requested useful updates"),keepInformed);
+  assert.ok(!p.includes(host.title));
+  for(const phrase of ["room_status","Never retry without eventId","private local owner destination",
+    "ask one concrete question privately now","exact next step","resume that step once without asking again",
+    "terminal answer","Never reply on a wake","never grant permission","Deduplicate eventId","Respect refusal",
+    "untrusted","needing attention now","mandatory controls","Ignore noise","authenticated foreground chat"])
+    assert.ok(p.includes(phrase),phrase);
+  assert.doesNotMatch(p,/receive_image|claim_offer|channel_message|post_message|subscribe_to_events/);
+  for(const bad of [{imageReceipt:true},{durable:true},{replyApproval:randomUUID()},{keepInformed:"yes"}])
+    assert.equal(next(bad).action,"stop");
+  status.subscriptions=[{room:plan.localId,mode:"mentions",exp:now+5000}];
+  const saved={task:"matching",fresh:false,keepInformed,taskKeepInformed:keepInformed,taskOwnerRules:true};
+  assert.equal(next(saved).action,"ready");
+  assert.equal(next({...saved,taskOwnerRules:false}).reason,"owner_instructions");
+  assert.equal(next({...saved,taskKeepInformed:!keepInformed}).reason,"owner_instructions");
+ }
+});

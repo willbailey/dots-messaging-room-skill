@@ -48,6 +48,8 @@ export function storage(env, direct = false) {
       const doc = await read();
       if (doc.s) prune(doc.s, now);
       const value = await mutator(doc.s, doc);
+      if (doc.s.alerts) doc.s.alerts = doc.s.alerts.filter(j => j.exp > now &&
+        doc.s.subs.some(sub => sub.id === j.sub && sub.exp > now));
       const bytes = utf(JSON.stringify(doc.s));
       check(bytes.length < 1350000, "room_full", 507);
       const iv = crypto.getRandomValues(new Uint8Array(12));

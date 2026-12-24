@@ -70,6 +70,7 @@ export function guidance(s, r, msg, now) {
     !m ||
     m.status !== "active" ||
     m.exp <= now ||
+    m.start > msg.seq ||
     m.scope !== "negotiate" ||
     !m.steering
   )
@@ -99,17 +100,18 @@ export function linkGrant(link, now) {
   check(link.direct && link.grant?.exp > now, "local_approval_required", 403);
   return link.grant;
 }
-function permission(a, now) {
+function permission(a, now, current = null) {
   check(
     ["read", "post", "negotiate"].includes(a.scope) &&
-      Number.isInteger(a.days) &&
-      a.days >= 1 &&
-      a.days <= 90,
+      (a.keepExpiry === undefined
+        ? Number.isInteger(a.days) && a.days >= 1 && a.days <= 90
+        : a.days === undefined && current?.status === "active" &&
+          current.exp > now && current.exp === a.keepExpiry),
     "invalid_scope",
   );
   const steering = a.steering ? bounded(a.steering, 500) : "";
   check(!steering || a.scope === "negotiate", "scope_required");
-  return { scope: a.scope, steering, exp: now + a.days * 86400000 };
+  return { scope: a.scope, steering, exp: a.keepExpiry ?? now + a.days * 86400000 };
 }
 export function clearDirect(s, r) {
   if (!r.direct) return;
@@ -261,7 +263,7 @@ export function manage(s, op, a, now, newKey) {
         (s.allowed.includes(m.site) && a.fingerprint === m.fingerprint),
       "confirm_fingerprint",
     );
-    const { steering } = permission(a, now);
+    const { steering, exp } = permission(a, now, m);
     if (r.direct && (m.exp <= now || m.scope !== a.scope)) clearDirect(s, r);
     if (a.scope === "read") s.grants = s.grants.filter((g) => g.actor !== m.id);
     if (m.status !== "active" || m.exp <= now) {
@@ -274,7 +276,7 @@ export function manage(s, op, a, now, newKey) {
       status: "active",
       scope: a.scope,
       steering,
-      exp: now + a.days * 86400000,
+      exp,
     });
   }
   audit(
@@ -359,6 +361,7 @@ export function eligible(r, msg, id, mode, now) {
     if (
       !author ||
       (msg.negotiate && author.scope !== "negotiate") ||
+      author.start > msg.seq ||
       author.status !== "active" ||
       author.exp <= now ||
       author.scope === "read"
@@ -399,7 +402,27 @@ export function enqueueLocal(s, room, msg, now, remote = false) {
       });
     }
 }
+// An event read has narrower eligibility than a normal foreground history read.
+// Only the local owner plugin can supply eventId. Match all identifiers against
+// an in-flight or recently accepted webhook, then recheck the live audience.
+export function verifyRoomAlert(s, a, now) {
+  const id = identifier(a.eventId), room = identifier(a.room), message = identifier(a.message);
+  const job = [...s.jobs, ...(s.alerts ?? [])].find(j =>
+    j.id === id && j.sub && j.room === room && j.message === message &&
+    (j.lease > now || j.accepted) && j.exp > now && j.at > now - 120000);
+  const sub = job && s.subs.find(x => x.id === job.sub && x.room === room && x.exp > now);
+  check(sub, "inactive_event", 403);
+  if (job.remote) {
+    const link = getLink(s, room);
+    check(!link.direct && link.until > now && link.mode !== "off", "inactive_watch", 403);
+    return sub.mode === "mentions" || link.mode === "mentions" ? "mentions" : "all";
+  }
+  const r = getRoom(s,room), msg = r.messages.find(m => m.id === message);
+  check(!r.direct && msg && !msg.synthetic && eligible(r,msg,"host",sub.mode,now), "ineligible",403);
+  return sub.mode;
+}
 export function post(s, r, actor, a, now) {
+  if (!r.direct) check(!Object.hasOwn(a, "attachment"), "room_text_only");
   const m = ["host", "owner"].includes(actor) ? null : member(r, actor, now);
   check(!m || m.scope !== "read", "write_denied", 403);
   check(a.negotiate === undefined || typeof a.negotiate === "boolean");

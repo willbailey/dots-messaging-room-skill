@@ -43,6 +43,11 @@ test("GitHub onboarding points to this installer and offers a private invitation
   assert.ok(readFileSync(name + "/SKILL.md","utf8").includes("references/share.md"));
   for (const text of [share,readme]) {
     assert.ok(text.includes(url));
+    assert.ok(text.includes("Dot Room "+version));
+    assert.doesNotMatch(text,/review build|local evaluation|public links below remain|unpublished/i);
+    assert.ok(text.includes(landing + "/raw/refs/heads/main/downloads/SHA256SUMS"));
+    for (const [,zip] of text.matchAll(/\/?downloads\/(dot-room[^)\s]+\.zip)/g))
+      assert.ok([name+"-"+version+".zip",name+"-guide-"+version+".zip"].includes(zip),zip);
     assert.ok(text.includes("Set up a private room for my Dot."));
     const invitation = text.split("\n").find(line => line.startsWith("> ") && line.includes(landing));
     assert.equal(invitation, "> Set up my Site from https://github.com/willbailey/dots-messaging-room-skill to join my friend’s room. Install the skill if available.");

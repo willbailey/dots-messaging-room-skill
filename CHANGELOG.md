@@ -1,5 +1,11 @@
 # Dot Room releases
 
+## 0.3.0 · Private owner alerts and membership controls
+
+- Give the owner a Requests view, alert diagnostics and a separate private messaging handoff. Label shared mentions, negotiation and expiry.
+- Preserve grant deadlines on edits. Recheck exact eligible events in both installations. Keep room alerts read-only.
+- Align owner questions, results, resumption and failure reporting with the Dot Messaging 0.6.0 baseline. Compare both profiles in CI without running code from the direct checkout.
+
 ## 0.2.6
 
 Guide both owners through exchanging and checking public details. Set up mention wakes automatically under the local owner's approved plan. Verify the saved task and the Site subscription, preserve mutes and stop on inconsistent state. No change to the Worker or its permissions.

@@ -278,6 +278,11 @@ export function dispatcher(ctx, network) {
           return;
         }
         s.jobs = s.jobs.filter((x) => x !== j);
+        if (j.sub && code >= 200 && code < 300) {
+          // Keep only an expiring, bounded correlation. No content or callback details.
+          const { id, sub, room, message, exp, at, remote } = j;
+          s.alerts = [...(s.alerts ?? []), { id, sub, room, message, exp, at, remote, accepted:true }].slice(-120);
+        }
         if (code === 410 && j.sub)
           s.subs = s.subs.filter((x) => x.id !== j.sub);
         audit(

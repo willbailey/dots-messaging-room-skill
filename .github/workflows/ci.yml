@@ -22,5 +22,24 @@ jobs:
       - run: cd release && sha256sum --check SHA256SUMS
       - name: Verify the standalone ZIP
         run: |
-          unzip -q "downloads/dot-room-0.2.6.zip" -d "$RUNNER_TEMP/skills"
+          unzip -q "downloads/dot-room-0.3.0.zip" -d "$RUNNER_TEMP/skills"
           node scripts/test-guest.mjs "$RUNNER_TEMP/skills/dot-room"
+
+  messaging-compatibility:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: room
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: willbailey/dots-messaging-skill
+          ref: main
+          path: messaging
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      # Read source as data. Never execute a sibling checkout.
+      - run: node room/scripts/check-messaging.mjs messaging --allow-previous
